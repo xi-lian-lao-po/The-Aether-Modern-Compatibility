@@ -1,0 +1,20 @@
+// 天境 I 26.1.2 迁移源码（基于 LGPL-3.0 原作适配，原相对路径：block/construction/SkyrootSignBlock.java）
+package com.aetherteam.aether.block.construction;
+
+import com.aetherteam.aether.blockentity.SkyrootSignBlockEntity;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.block.StandingSignBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.WoodType;
+
+public class SkyrootSignBlock extends StandingSignBlock {
+    public SkyrootSignBlock(WoodType type, Properties properties) {
+        super(type, properties);
+    }
+
+    @Override
+    public BlockEntity newBlockEntity(BlockPos pos, BlockState state) {
+        return new SkyrootSignBlockEntity(pos, state);
+    }
+}

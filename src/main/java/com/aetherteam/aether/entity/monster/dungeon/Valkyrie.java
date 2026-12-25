@@ -1,0 +1,180 @@
+// 天境 I 26.1.2 迁移源码（基于 LGPL-3.0 原作适配，原相对路径：entity/monster/dungeon/Valkyrie.java）
+package com.aetherteam.aether.entity.monster.dungeon;
+
+import com.aetherteam.aether.client.AetherSoundEvents;
+import com.aetherteam.aether.item.AetherItems;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityReference;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.NeutralMob;
+import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.ai.goal.target.NearestAttackableTargetGoal;
+import net.minecraft.world.entity.ai.goal.target.ResetUniversalAngerTargetGoal;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
+
+import javax.annotation.Nullable;
+import java.util.UUID;
+
+public class Valkyrie extends AbstractValkyrie implements NeutralMob {
+
+    private static final int PERSISTENT_ANGER_TIME = Integer.MAX_VALUE;
+    private long persistentAngerEndTime;
+    @Nullable
+    private EntityReference<LivingEntity> persistentAngerTarget;
+
+    private int chatTimer;
+
+    public Valkyrie(EntityType<? extends Valkyrie> type, Level worldIn) {
+        super(type, worldIn);
+    }
+
+    @Override
+    public void registerGoals() {
+        super.registerGoals();
+        this.goalSelector.addGoal(3, new LungeGoal(this, 0.65, 30));
+        this.targetSelector.addGoal(3, new NearestAttackableTargetGoal<>(this, Player.class, 10, false, false, this::isAngryAt));
+        this.targetSelector.addGoal(4, new ResetUniversalAngerTargetGoal<>(this, false));
+    }
+
+    public static AttributeSupplier.Builder createMobAttributes() {
+        return createAttributes()
+                .add(Attributes.KNOCKBACK_RESISTANCE, 0.25)
+                .add(Attributes.FOLLOW_RANGE, 16.0)
+                .add(Attributes.ATTACK_DAMAGE, 10.0)
+                .add(Attributes.MAX_HEALTH, 50.0);
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        double motionY = this.getDeltaMovement().y();
+        if (!this.onGround() && Math.abs(motionY - this.lastMotionY) > 0.07 && Math.abs(motionY - this.lastMotionY) < 0.09) {
+            this.setDeltaMovement(this.getDeltaMovement().add(0, 0.0225, 0));
+        }
+    }
+
+    @Override
+    public void aiStep() {
+        super.aiStep();
+        if (!this.level().isClientSide()) {
+            this.updatePersistentAnger((ServerLevel) this.level(), true);
+        }
+    }
+
+    @Override
+    public void customServerAiStep(ServerLevel level) {
+        super.customServerAiStep(level);
+        if (this.chatTimer > 0) {
+            this.chatTimer--;
+        }
+    }
+
+    @Override
+    protected InteractionResult mobInteract(Player player, InteractionHand hand) {
+        ItemStack item = player.getItemInHand(hand);
+        if (hand == InteractionHand.MAIN_HAND) {
+            if (this.getTarget() == null) {
+                this.lookAt(player, 180.0F, 180.0F);
+                if (!this.level().isClientSide() && this.chatTimer <= 0) {
+                    String translationId;
+                    if (item.getItem() == AetherItems.VICTORY_MEDAL.get()) {
+                        if (item.getCount() >= 10) {
+                            translationId = "gui.aether.valkyrie.dialog.medal.1";
+                        } else if (item.getCount() >= 5) {
+                            translationId = "gui.aether.valkyrie.dialog.medal.2";
+                        } else {
+                            translationId = "gui.aether.valkyrie.dialog.medal.3";
+                        }
+                    } else {
+                        translationId = "gui.aether.valkyrie.dialog." + (char) (this.getRandom().nextInt(3) + '1');
+                    }
+                    this.chat(player, Component.translatable(translationId), false);
+                    this.playSound(this.getInteractSound(), 1.0F, this.getVoicePitch());
+                    this.chatTimer = 60;
+                }
+            }
+        }
+        return InteractionResult.PASS;
+    }
+
+    @Override
+    public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+        boolean result = super.hurtServer(level, source, amount);
+        if (source.getEntity() instanceof Player player) {
+            if (this.getTarget() == null && level.getDifficulty() != Difficulty.PEACEFUL && this.getHealth() > 0) {
+                this.chat(player, Component.translatable("gui.aether.valkyrie.dialog.attack." + (char) (this.getRandom().nextInt(3) + '1')), false);
+            }
+        }
+        return result;
+    }
+
+    @Override
+    public boolean doHurtTarget(ServerLevel level, Entity entity) {
+        boolean result = super.doHurtTarget(level, entity);
+        if (entity instanceof ServerPlayer player && player.getHealth() <= 0) {
+            this.chat(player, Component.translatable("gui.aether.valkyrie.dialog.playerdeath." + (char) (this.getRandom().nextInt(3) + '1'), player.getDisplayName()), false);
+        }
+        return result;
+    }
+
+    @Override
+    public void die(DamageSource source) {
+        if (source.getEntity() instanceof Player player) {
+            this.chat(player, Component.translatable("gui.aether.valkyrie.dialog.defeated." + (char) (this.getRandom().nextInt(3) + '1')), false);
+        }
+        this.spawnExplosionParticles();
+        super.die(source);
+    }
+
+    @Override
+    public void startPersistentAngerTimer() {
+        this.setTimeToRemainAngry(PERSISTENT_ANGER_TIME);
+    }
+
+    @Override
+    public long getPersistentAngerEndTime() {
+        return this.persistentAngerEndTime;
+    }
+
+    @Override
+    public void setPersistentAngerEndTime(long endTime) {
+        this.persistentAngerEndTime = endTime;
+    }
+
+    @Nullable
+    @Override
+    public EntityReference<LivingEntity> getPersistentAngerTarget() {
+        return this.persistentAngerTarget;
+    }
+
+    @Override
+    public void setPersistentAngerTarget(@Nullable EntityReference<LivingEntity> target) {
+        this.persistentAngerTarget = target;
+    }
+
+    protected SoundEvent getInteractSound() {
+        return AetherSoundEvents.ENTITY_VALKYRIE_INTERACT.get();
+    }
+
+    @Override
+    protected SoundEvent getHurtSound(DamageSource source) {
+        return AetherSoundEvents.ENTITY_VALKYRIE_HURT.get();
+    }
+
+    @Override
+    protected SoundEvent getDeathSound() {
+        return AetherSoundEvents.ENTITY_VALKYRIE_DEATH.get();
+    }
+}

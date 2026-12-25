@@ -1,0 +1,102 @@
+plugins {
+    id 'java-library'
+    id 'eclipse'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.140'
+}
+
+group = project.mod_group_id
+version = project.mod_version
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+repositories {
+    mavenLocal()
+    maven { url = 'https://maven.neoforged.net/releases' }
+    maven {
+        url = 'https://maven.theillusivec4.top/'
+        content { includeGroup 'top.theillusivec4.curios' }
+    }
+    maven {
+        url = 'https://maven.blamejared.com/'
+        content { includeGroup 'mezz.jei' }
+    }
+}
+
+neoForge {
+    version = project.neo_version
+
+    runs {
+        configureEach {
+            systemProperty 'forge.logging.markers', 'REGISTRIES'
+            logLevel = org.slf4j.event.Level.DEBUG
+        }
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+
+    mods {
+        "${project.mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+dependencies {
+    implementation "top.theillusivec4.curios:curios-neoforge:${project.curios_version}"
+    compileOnly "mezz.jei:jei-${project.minecraft_version}-common-api:${project.jei_version}"
+    compileOnly "mezz.jei:jei-${project.minecraft_version}-neoforge-api:${project.jei_version}"
+}
+
+// 外层定位器由 FML 服务层独立加载，内层游戏模块只编译引用它，不重复打包。
+sourceSets {
+    bootstrap { compileClasspath = configurations.compileClasspath }
+    main { compileClasspath += sourceSets.bootstrap.output }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('processResources') {
+    from(project.files('COPYING', 'COPYING.LESSER', 'LICENSE', 'NOTICE.txt')) { into 'META-INF' }
+    def replaceProperties = [
+            minecraft_version      : project.minecraft_version,
+            minecraft_version_range: project.minecraft_version_range,
+            neo_version            : project.neo_version,
+            neo_version_range      : project.neo_version_range,
+            loader_version_range   : project.loader_version_range,
+            mod_id                 : project.mod_id,
+            mod_version            : project.mod_version
+    ]
+    inputs.properties replaceProperties
+    filesMatching(['META-INF/neoforge.mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
+    }
+}
+
+tasks.named('jar', Jar) {
+    archiveBaseName = 'game'
+    destinationDirectory = layout.buildDirectory.dir('internal')
+}
+
+// 外层成品 JAR 仅含 FML 定位器、协议文本与内层 game.jar，绝不含任何原包资产。
+tasks.register('compatJar', Jar) {
+    dependsOn 'jar', 'bootstrapClasses'
+    archiveBaseName = "${mod_id}-${minecraft_version}-neoforge"
+    manifest { attributes('Automatic-Module-Name': 'com.hp.compat.aether_modern_compat.loader') }
+    from(project.files('COPYING', 'COPYING.LESSER', 'LICENSE', 'NOTICE.txt')) { into 'META-INF' }
+    from sourceSets.bootstrap.output
+    from(tasks.named('jar').flatMap { it.archiveFile }) {
+        into 'META-INF/aether_modern_compat'
+        rename { 'game.jar' }
+    }
+}
+
+tasks.named('assemble') { dependsOn 'compatJar' }

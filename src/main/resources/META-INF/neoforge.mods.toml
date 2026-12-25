@@ -1,0 +1,36 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="LGPL-3.0-only"
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="The Aether Modern Compatibility (Unofficial)"
+authors="HP"
+credits="The Aether Team and contributors (LGPL-3.0 code base)"
+description="Unofficial Minecraft 26.1.2 NeoForge compatibility addon for The Aether (using Curios API). Requires the original aether-1.21.1-1.5.10-neoforge.jar in mods on both sides."
+enumExtensions="META-INF/enumextensions.json"
+
+[[dependencies.${mod_id}]]
+modId="neoforge"
+type="required"
+versionRange="${neo_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+type="required"
+versionRange="${minecraft_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="curios"
+type="required"
+versionRange="[0.0.1,)"
+ordering="NONE"
+side="BOTH"
+
+[[mixins]]
+config="aether_modern_compat.mixins.json"

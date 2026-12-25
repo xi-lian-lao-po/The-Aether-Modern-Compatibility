@@ -1,0 +1,29 @@
+// 天境 I 26.1.2 迁移源码（基于 LGPL-3.0 原作适配，原相对路径：block/natural/AetherBushBlock.java）
+package com.aetherteam.aether.block.natural;
+
+import com.aetherteam.aether.AetherTags;
+import com.mojang.serialization.MapCodec;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.BushBlock;
+import net.minecraft.world.level.block.state.BlockState;
+
+public class AetherBushBlock extends BushBlock {
+
+    public static final MapCodec<AetherBushBlock> CODEC = simpleCodec(AetherBushBlock::new);
+
+    public AetherBushBlock(Properties properties) {
+        super(properties);
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public MapCodec<BushBlock> codec() {
+        return (MapCodec<BushBlock>) (MapCodec<?>) CODEC;
+    }
+
+    @Override
+    protected boolean mayPlaceOn(BlockState state, BlockGetter level, BlockPos pos) {
+        return state.is(AetherTags.Blocks.AETHER_DIRT) || super.mayPlaceOn(state, level, pos);
+    }
+}

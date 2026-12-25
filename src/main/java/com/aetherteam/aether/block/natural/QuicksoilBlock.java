@@ -1,0 +1,20 @@
+// 天境 I 26.1.2 迁移源码（基于 LGPL-3.0 原作适配，原相对路径：block/natural/QuicksoilBlock.java）
+package com.aetherteam.aether.block.natural;
+
+import com.aetherteam.aether.block.FrictionCapped;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.state.BlockState;
+import org.jetbrains.annotations.Nullable;
+
+public class QuicksoilBlock extends AetherDoubleDropBlock implements FrictionCapped {
+    public QuicksoilBlock(Properties properties) {
+        super(properties);
+    }
+
+    @Override
+    public float getFriction(BlockState state, LevelReader level, BlockPos pos, @Nullable Entity entity) {
+        return this.getCappedFriction(entity, super.getFriction());
+    }
+}

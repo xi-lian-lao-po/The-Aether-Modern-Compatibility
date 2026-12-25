@@ -1,0 +1,15 @@
+{
+  "entities": [
+    "minecraft:zombie",
+    "minecraft:zombie_villager",
+    "minecraft:husk",
+    "minecraft:skeleton",
+    "minecraft:stray",
+    "minecraft:piglin",
+    "minecraft:zombified_piglin"
+  ],
+  "slots": [
+    "aether_gloves",
+    "aether_pendant"
+  ]
+}

@@ -1,0 +1,130 @@
+// 天境 I 26.1.2 迁移源码（基于 LGPL-3.0 原作适配，原相对路径：entity/projectile/crystal/IceCrystal.java）
+package com.aetherteam.aether.entity.projectile.crystal;
+
+import com.aetherteam.aether.client.AetherSoundEvents;
+import com.aetherteam.aether.client.particle.AetherParticleTypes;
+import com.aetherteam.aether.data.resources.registries.AetherDamageTypes;
+import com.aetherteam.aether.entity.AetherEntityTypes;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.level.storage.ValueOutput;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.EntityHitResult;
+import net.minecraft.world.phys.Vec3;
+
+import javax.annotation.Nullable;
+
+public class IceCrystal extends AbstractCrystal implements WeaknessDamage {
+    private double xPower;
+    private double zPower;
+    private boolean attacked = false;
+
+    public IceCrystal(EntityType<? extends IceCrystal> entityType, Level level) {
+        super(entityType, level);
+    }
+
+    public IceCrystal(Level level, Entity shooter) {
+        this(AetherEntityTypes.ICE_CRYSTAL.get(), level);
+        this.setOwner(shooter);
+        this.setPos(shooter.getX(), shooter.getY(), shooter.getZ());
+        float rotation = this.random.nextFloat() * 360;
+        this.xPower = Mth.sin(rotation) * 0.20;
+        this.zPower = -Mth.cos(rotation) * 0.20;
+        this.setDeltaMovement(this.xPower, 0, this.zPower);
+    }
+
+    @Override
+    protected void onHitEntity(EntityHitResult result) {
+        this.doDamage(result.getEntity());
+    }
+
+    @Override
+    protected void onHitBlock(BlockHitResult result) {
+        if (this.attacked) {
+            this.level().playSound(null, this.getX(), this.getY(), this.getZ(), this.getImpactExplosionSoundEvent(), SoundSource.HOSTILE, 2.0F, this.random.nextFloat() - this.random.nextFloat() * 0.2F + 1.2F);
+            if (!this.level().isClientSide()) {
+                this.discard();
+            }
+        } else {
+            this.markHurt();
+            switch (result.getDirection()) {
+                case NORTH, SOUTH -> this.zPower = -this.zPower;
+                case WEST, EAST -> this.xPower = -this.xPower;
+            }
+            this.setDeltaMovement(this.xPower, 0, this.zPower);
+        }
+    }
+
+    @Override
+    public boolean hurtServer(ServerLevel level, DamageSource source, float amount) {
+        if (this.isInvulnerableToBase(source)) {
+            return false;
+        } else {
+            this.markHurt();
+            Entity entity = source.getEntity();
+            if (entity != null) {
+                Vec3 vec3 = entity.getLookAngle();
+                this.xPower = vec3.x() * 2.5;
+                this.zPower = vec3.z() * 2.5;
+                this.setDeltaMovement(this.xPower, 0, this.zPower);
+                this.setOwner(entity);
+                this.attacked = true;
+                return true;
+            } else {
+                return false;
+            }
+        }
+    }
+
+    public void doDamage(Entity entity) {
+        if (this.getOwner() != entity) {
+            if (entity instanceof LivingEntity livingEntity && this.level() instanceof ServerLevel serverLevel) {
+                if (livingEntity.hurtServer(serverLevel, AetherDamageTypes.indirectEntityDamageSource(serverLevel, AetherDamageTypes.ICE_CRYSTAL, this, this.getOwner()), 7.0F)) {
+                    WeaknessDamage.super.damageWithWeakness(this, livingEntity, this.random);
+                }
+            }
+        }
+    }
+
+    @Override
+    public int getLifeSpan() {
+        return 500;
+    }
+
+    @Override
+    protected ParticleOptions getExplosionParticle() {
+        return AetherParticleTypes.FROZEN.get();
+    }
+
+    @Nullable
+    @Override
+    public SoundEvent getImpactExplosionSoundEvent() {
+        return AetherSoundEvents.ENTITY_ICE_CRYSTAL_EXPLODE.get();
+    }
+
+    @Override
+    public void addAdditionalSaveData(ValueOutput output) {
+        super.addAdditionalSaveData(output);
+        output.putDouble("XSpeed", this.xPower);
+        output.putDouble("ZSpeed", this.zPower);
+        output.putBoolean("Attacked", this.attacked);
+    }
+
+    @Override
+    public void readAdditionalSaveData(ValueInput input) {
+        super.readAdditionalSaveData(input);
+        this.xPower = input.getDoubleOr("XSpeed", 0.0);
+        this.zPower = input.getDoubleOr("ZSpeed", 0.0);
+        this.attacked = input.getBooleanOr("Attacked", false);
+    }
+}

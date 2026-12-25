@@ -1,0 +1,41 @@
+// 天境 I 26.1.2 迁移源码（基于 LGPL-3.0 原作适配，原相对路径：integration/jei/categories/BiomeTooltip.java）
+package com.aetherteam.aether.integration.jei.categories;
+
+import mezz.jei.api.gui.builder.ITooltipBuilder;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.biome.Biome;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.List;
+
+public interface BiomeTooltip {
+    default void populateBiomeInformation(@Nullable ResourceKey<Biome> biomeKey, @Nullable TagKey<Biome> biomeTag, List<Component> tooltip) {
+        if (Minecraft.getInstance().level != null) {
+            if (biomeKey != null || biomeTag != null) {
+                tooltip.add(Component.translatable("gui.aether.jei.biome.tooltip").withStyle(ChatFormatting.GRAY));
+                if (biomeKey != null) {
+                    tooltip.add(Component.translatable("gui.aether.jei.biome.tooltip.biome").withStyle(ChatFormatting.DARK_GRAY));
+                    tooltip.add(Component.literal(biomeKey.identifier().toString()).withStyle(ChatFormatting.DARK_GRAY));
+                } else {
+                    tooltip.add(Component.translatable("gui.aether.jei.biome.tooltip.tag").withStyle(ChatFormatting.DARK_GRAY));
+                    tooltip.add(Component.literal("#" + biomeTag.location()).withStyle(ChatFormatting.DARK_GRAY));
+
+                    tooltip.add(Component.translatable("gui.aether.jei.biome.tooltip.biomes").withStyle(ChatFormatting.DARK_GRAY));
+                    Minecraft.getInstance().level.registryAccess().lookupOrThrow(Registries.BIOME).getTagOrEmpty(biomeTag).forEach(biomeHolder -> biomeHolder.unwrapKey().ifPresent(key -> tooltip.add(Component.literal(key.identifier().toString()).withStyle(ChatFormatting.DARK_GRAY))));
+                }
+            }
+        }
+    }
+
+    default void populateBiomeInformation(@Nullable ResourceKey<Biome> biomeKey, @Nullable TagKey<Biome> biomeTag, ITooltipBuilder tooltip) {
+        List<Component> lines = new ArrayList<>();
+        this.populateBiomeInformation(biomeKey, biomeTag, lines);
+        tooltip.addAll(lines);
+    }
+}

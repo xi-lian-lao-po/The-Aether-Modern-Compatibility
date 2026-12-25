@@ -1,0 +1,7 @@
+The Aether Modern Compatibility (Unofficial)
+============================================
+
+本兼容附属的源码基于 The Aether Team 发布的 LGPL-3.0 开源代码（The Aether 1.21.1-1.5.10-neoforge、Nitrogen 与 Cumulus 26.1-develop）衍生迁移至 Minecraft 26.1.2 NeoForge，并将饰品系统替换为 Curios API。
+
+1. 源码许可：GNU Lesser General Public License v3.0 (LGPL-3.0-only)，完整协议文本见 COPYING 与 COPYING.LESSER。
+2. 原作资源声明：The Aether 与 Nitrogen 的贴图、模型、音频、语言、结构与数据包资产均为原作者 All Rights Reserved。本兼容附属不打包、不分发任何原作资源文件，需玩家自行将官方发布的 aether-1.21.1-1.5.10-neoforge.jar（CurseForge 文件 ID 7043502 / Modrinth 版本 ID K5X5qMwG）放入 mods 目录供本机运行时只读挂载。

@@ -1,0 +1,13 @@
+{
+  "entities": [
+    "minecraft:player"
+  ],
+  "slots": [
+    "aether_pendant",
+    "aether_cape",
+    "aether_shield",
+    "aether_ring",
+    "aether_gloves",
+    "aether_accessory"
+  ]
+}

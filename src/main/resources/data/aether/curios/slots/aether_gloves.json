@@ -1,0 +1,8 @@
+{
+  "order": 140,
+  "size": 1,
+  "icon": "aether:slot/gloves",
+  "validators": [
+    "curios:tag"
+  ]
+}
