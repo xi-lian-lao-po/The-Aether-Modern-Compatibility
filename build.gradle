@@ -53,12 +53,6 @@ dependencies {
     compileOnly "mezz.jei:jei-${project.minecraft_version}-neoforge-api:${project.jei_version}"
 }
 
-// 外层定位器由 FML 服务层独立加载，内层游戏模块只编译引用它，不重复打包。
-sourceSets {
-    bootstrap { compileClasspath = configurations.compileClasspath }
-    main { compileClasspath += sourceSets.bootstrap.output }
-}
-
 tasks.withType(JavaCompile).configureEach {
     options.release = 25
     options.encoding = 'UTF-8'
@@ -81,22 +75,23 @@ tasks.named('processResources') {
     }
 }
 
-tasks.named('jar', Jar) {
-    archiveBaseName = 'game'
-    destinationDirectory = layout.buildDirectory.dir('internal')
-}
+// 正式包只带规则和启动入口，原包匹配、排除及资源访问由玩家安装的 HPSlib 1.13.0+ 提供。
+def hpsSdk = file(providers.gradleProperty('hpslibDir').orElse('../../../../HPSlib/2612-neoforge-HPSlib').get())
+def hpsJar = file(findProperty('hpslibJar') ?: new File(hpsSdk, 'build/libs/hpslib-26.1.2-neoforge-1.13.0.jar'))
+if (!hpsJar.isFile()) throw new GradleException('请用 -PhpslibJar 指定对应 NeoForge 26.1.2 的 HPSlib 1.13.0 或兼容版本')
+dependencies { compileOnly files(hpsJar) }
+apply from: new File(hpsSdk, 'dependency-bootstrap.gradle')
+hpsModExclusion(
+        target: 'aether',
+        allowNested: true,
+        marker: 'com/aetherteam/aether/Aether.class',
+        displayName: 'The Aether',
+        requiredVersion: '1.21.1-1.5.10-neoforge',
+        downloadUrl: 'https://www.curseforge.com/minecraft/mc-mods/aether/files/7043502',
+        requiredFile: 'aether-1.21.1-1.5.10-neoforge.jar',
+        sha256: 'a999a9265eb550a46a0f8eedfee7c3c75371d7f6cf34b7c09ff800e48633e9f8'
+)
 
-// 外层成品 JAR 仅含 FML 定位器、协议文本与内层 game.jar，绝不含任何原包资产。
-tasks.register('compatJar', Jar) {
-    dependsOn 'jar', 'bootstrapClasses'
-    archiveBaseName = "${mod_id}-${minecraft_version}-neoforge"
-    manifest { attributes('Automatic-Module-Name': 'com.hp.compat.aether_modern_compat.loader') }
+tasks.named('hpsCompatJar', Jar) {
     from(project.files('COPYING', 'COPYING.LESSER', 'LICENSE', 'NOTICE.txt')) { into 'META-INF' }
-    from sourceSets.bootstrap.output
-    from(tasks.named('jar').flatMap { it.archiveFile }) {
-        into 'META-INF/aether_modern_compat'
-        rename { 'game.jar' }
-    }
 }
-
-tasks.named('assemble') { dependsOn 'compatJar' }

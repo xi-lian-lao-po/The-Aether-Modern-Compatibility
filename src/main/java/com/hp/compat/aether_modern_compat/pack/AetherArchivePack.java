@@ -4,13 +4,11 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.hp.compat.aether_modern_compat.loader.OriginalArchive;
 import com.mojang.logging.LogUtils;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,16 +17,36 @@ import java.util.Map;
 import java.util.Set;
 import java.util.zip.CRC32;
 import java.util.zip.DeflaterOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.Pack;
-import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.event.AddPackFindersEvent;
+import org.hp.hpslib.archive.OriginalArchive;
 import org.slf4j.Logger;
 
 public final class AetherArchivePack {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final String MOD_ID = "aether_modern_compat";
+    private static final String ORIGINAL_MOD_ID = "aether";
+    private static final String EMBEDDED_NITROGEN = "META-INF/jarjar/nitrogen_internals-1.21.1-1.1.25-neoforge.jar";
+    private static final String EMBEDDED_CUMULUS = "META-INF/jarjar/cumulus_menus-1.21.1-2.0.7-neoforge.jar";
+    private static final int MAX_ENTRY_BYTES = 16 * 1024 * 1024;
+    private static final long MAX_TOTAL_BYTES = 128L * 1024 * 1024;
+    private static final Set<String> ALLOWED_CLIENT_PACKS = Set.of(
+            "classic_base", "classic_b173", "classic_125", "colorblind", "ctm_fix", "tips", "tooltips"
+    );
+    private static final Set<String> ALLOWED_SERVER_PACKS = Set.of(
+            "ruined_portal", "temporary_freezing"
+    );
+
+    public record ArchiveSnapshot(
+            Map<String, byte[]> mainEntries,
+            Map<String, Map<String, byte[]>> builtinPacks,
+            Map<String, byte[]> nitrogenAssets,
+            Map<String, byte[]> cumulusAssets
+    ) {}
 
     // 天境 I 全部护甲与靴子套装名（与原包 textures/models/armor/*_layer_1/2.png 一一对应）。
     private static final List<String> ARMOR_SUITS = List.of(
@@ -107,17 +125,16 @@ public final class AetherArchivePack {
         return Map.copyOf(m);
     }
 
-    private static volatile OriginalArchive.ArchiveSnapshot cachedClient;
-    private static volatile OriginalArchive.ArchiveSnapshot cachedServer;
+    private static volatile ArchiveSnapshot cachedClient;
+    private static volatile ArchiveSnapshot cachedServer;
 
     private AetherArchivePack() {}
 
     public static void onAddPackFinders(AddPackFindersEvent event) {
         PackType type = event.getPackType();
-        Path modsDir = FMLPaths.MODSDIR.get();
         try {
             if (type == PackType.CLIENT_RESOURCES) {
-                OriginalArchive.ArchiveSnapshot snap = loadSnapshot(modsDir, true);
+                ArchiveSnapshot snap = loadSnapshot(true);
                 Map<String, Map<String, byte[]>> mainClient = buildClientResources(snap);
                 LocalPack.install(
                         event,
@@ -130,10 +147,11 @@ public final class AetherArchivePack {
                         true
                 );
                 installBuiltinClientPacks(event, snap);
-                LOGGER.info("aether_modern_compat mounted local client assets: namespaces={}, builtinPacks={}",
-                        mainClient.keySet(), snap.builtinPacks().keySet());
+                LOGGER.info("aether_modern_compat mounted local client assets: namespaces={}, builtinPacks={}, nitrogen={}, cumulus={}",
+                        mainClient.keySet(), snap.builtinPacks().keySet(),
+                        snap.nitrogenAssets().size(), snap.cumulusAssets().size());
             } else if (type == PackType.SERVER_DATA) {
-                OriginalArchive.ArchiveSnapshot snap = loadSnapshot(modsDir, false);
+                ArchiveSnapshot snap = loadSnapshot(false);
                 Map<String, Map<String, byte[]>> mainServer = buildServerData(snap);
                 LocalPack.install(
                         event,
@@ -154,24 +172,168 @@ public final class AetherArchivePack {
         }
     }
 
-    public static OriginalArchive.ArchiveSnapshot loadSnapshot(Path modsDir, boolean clientSide) throws IOException {
+    public static ArchiveSnapshot loadSnapshot(boolean clientSide) throws IOException {
         if (clientSide) {
-            OriginalArchive.ArchiveSnapshot snap = cachedClient;
+            ArchiveSnapshot snap = cachedClient;
             if (snap == null) {
-                snap = OriginalArchive.open(modsDir, true);
+                snap = openSnapshot(true);
                 cachedClient = snap;
             }
             return snap;
         }
-        OriginalArchive.ArchiveSnapshot snap = cachedServer;
+        ArchiveSnapshot snap = cachedServer;
         if (snap == null) {
-            snap = OriginalArchive.open(modsDir, false);
+            snap = openSnapshot(false);
             cachedServer = snap;
         }
         return snap;
     }
 
-    public static Map<String, Map<String, byte[]>> buildClientResources(OriginalArchive.ArchiveSnapshot snap) {
+    // 通过 HPSlib 公开只读接口加载原包顶层资产、内嵌 jarjar 美术资产及 packs/ 内置包。
+    private static ArchiveSnapshot openSnapshot(boolean clientSide) throws IOException {
+        try (OriginalArchive archive = OriginalArchive.open(MOD_ID, ORIGINAL_MOD_ID)) {
+            Map<String, byte[]> mainEntries = new HashMap<>();
+            Map<String, Map<String, byte[]>> builtinPacks = new HashMap<>();
+            Map<String, byte[]> nitrogenAssets = new HashMap<>();
+            Map<String, byte[]> cumulusAssets = new HashMap<>();
+            long total = 0L;
+
+            String mainPrefix = clientSide ? "assets/" : "data/";
+            for (String name : archive.list(mainPrefix)) {
+                boolean keepMain = clientSide ? isAllowedClientPath(name) : isAllowedServerPath(name);
+                if (!keepMain) {
+                    continue;
+                }
+                byte[] bytes = archive.read(name);
+                if (bytes.length > MAX_ENTRY_BYTES) {
+                    throw new IOException("Oversized archive entry: " + name);
+                }
+                total += bytes.length;
+                if (total > MAX_TOTAL_BYTES) {
+                    throw new IOException("Archive resource total exceeded limit");
+                }
+                if (mainEntries.put(name, bytes) != null) {
+                    throw new IOException("Duplicate resource entry: " + name);
+                }
+            }
+
+            // 原包内置资源包与数据包位于顶层 packs/ 目录，复用经 HPSlib 校验的原包只读路径按白名单读取。
+            try (ZipFile zip = new ZipFile(archive.verifiedPath().toFile())) {
+                var entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    if (entry.isDirectory()) {
+                        continue;
+                    }
+                    String name = entry.getName();
+                    if (!name.startsWith("packs/")) {
+                        continue;
+                    }
+                    String rest = name.substring("packs/".length());
+                    int slash = rest.indexOf('/');
+                    if (slash <= 0 || slash >= rest.length() - 1) {
+                        continue;
+                    }
+                    String packName = rest.substring(0, slash);
+                    String inner = rest.substring(slash + 1);
+                    boolean keep = clientSide
+                            ? ALLOWED_CLIENT_PACKS.contains(packName) && isSafeClientPackEntry(inner)
+                            : ALLOWED_SERVER_PACKS.contains(packName) && isSafeServerPackEntry(inner);
+                    if (!keep) {
+                        continue;
+                    }
+                    byte[] bytes;
+                    try (var in = zip.getInputStream(entry)) {
+                        bytes = in.readNBytes(MAX_ENTRY_BYTES + 1);
+                    }
+                    if (bytes.length > MAX_ENTRY_BYTES) {
+                        throw new IOException("Oversized archive entry: " + name);
+                    }
+                    total += bytes.length;
+                    if (total > MAX_TOTAL_BYTES) {
+                        throw new IOException("Archive resource total exceeded limit");
+                    }
+                    builtinPacks.computeIfAbsent(packName, ignored -> new HashMap<>()).put(inner, bytes);
+                }
+            }
+
+            if (clientSide) {
+                extractNestedAssets(archive, EMBEDDED_NITROGEN, "assets/nitrogen_internals/", nitrogenAssets);
+                extractNestedAssets(archive, EMBEDDED_CUMULUS, "assets/cumulus_menus/", cumulusAssets);
+            }
+
+            return new ArchiveSnapshot(
+                    Map.copyOf(mainEntries),
+                    builtinPacks,
+                    Map.copyOf(nitrogenAssets),
+                    Map.copyOf(cumulusAssets)
+            );
+        }
+    }
+
+    private static void extractNestedAssets(OriginalArchive archive, String nestedJarPath, String prefix, Map<String, byte[]> out) throws IOException {
+        Map<String, byte[]> raw = archive.readNestedAssets(nestedJarPath, prefix);
+        for (var entry : raw.entrySet()) {
+            String name = entry.getKey();
+            String rel = name.substring(prefix.length());
+            if (!isSafeRelativePath(rel) || !rel.matches("[a-z0-9_./-]+\\.(json|png|mcmeta)")) {
+                continue;
+            }
+            if (out.put(rel, entry.getValue()) != null) {
+                throw new IOException("Duplicate embedded asset: " + name);
+            }
+        }
+    }
+
+    private static boolean isAllowedClientPath(String name) {
+        if (!isSafeRelativePath(name)) {
+            return false;
+        }
+        if (name.startsWith("assets/aether/")) {
+            return name.matches("assets/aether/[a-z0-9_./-]+\\.(json|png|mcmeta|ogg|ttf|otf)");
+        }
+        return name.startsWith("assets/minecraft/atlases/") && name.endsWith(".json");
+    }
+
+    private static boolean isAllowedServerPath(String name) {
+        if (!isSafeRelativePath(name)) {
+            return false;
+        }
+        if (name.startsWith("data/aether/")) {
+            return name.matches("data/aether/[a-z0-9_./-]+\\.(json|nbt|mcfunction)");
+        }
+        if (name.startsWith("data/minecraft/tags/") || name.startsWith("data/c/tags/")
+                || name.startsWith("data/neoforge/data_maps/")) {
+            return name.endsWith(".json");
+        }
+        return false;
+    }
+
+    private static boolean isSafeClientPackEntry(String inner) {
+        if (!isSafeRelativePath(inner)) {
+            return false;
+        }
+        if ("pack.png".equals(inner) || "pack.mcmeta".equals(inner)) {
+            return true;
+        }
+        return inner.startsWith("assets/") && inner.matches("assets/[a-z0-9_./-]+\\.(json|png|mcmeta|ogg)");
+    }
+
+    private static boolean isSafeServerPackEntry(String inner) {
+        if (!isSafeRelativePath(inner)) {
+            return false;
+        }
+        if ("pack.png".equals(inner) || "pack.mcmeta".equals(inner)) {
+            return true;
+        }
+        return inner.startsWith("data/") && inner.matches("data/[a-z0-9_./-]+\\.(json|nbt|mcfunction)");
+    }
+
+    private static boolean isSafeRelativePath(String path) {
+        return !path.isEmpty() && !path.startsWith("/") && !path.contains("..") && !path.contains("\\");
+    }
+
+    public static Map<String, Map<String, byte[]>> buildClientResources(ArchiveSnapshot snap) {
         Map<String, Map<String, byte[]>> out = new HashMap<>();
         Map<String, byte[]> aether = out.computeIfAbsent("aether", ignored -> new HashMap<>());
         Map<String, byte[]> minecraft = out.computeIfAbsent("minecraft", ignored -> new HashMap<>());
@@ -261,7 +423,7 @@ public final class AetherArchivePack {
         return out;
     }
 
-    public static Map<String, Map<String, byte[]>> buildServerData(OriginalArchive.ArchiveSnapshot snap) {
+    public static Map<String, Map<String, byte[]>> buildServerData(ArchiveSnapshot snap) {
         Map<String, Map<String, byte[]>> out = new HashMap<>();
         for (var entry : snap.mainEntries().entrySet()) {
             String full = entry.getKey();
@@ -305,7 +467,7 @@ public final class AetherArchivePack {
         return out;
     }
 
-    private static void installBuiltinClientPacks(AddPackFindersEvent event, OriginalArchive.ArchiveSnapshot snap) {
+    private static void installBuiltinClientPacks(AddPackFindersEvent event, ArchiveSnapshot snap) {
         for (var packEntry : snap.builtinPacks().entrySet()) {
             String packName = packEntry.getKey();
             Map<String, Map<String, byte[]>> nsMap = new HashMap<>();
@@ -350,7 +512,7 @@ public final class AetherArchivePack {
         }
     }
 
-    private static void installBuiltinServerPacks(AddPackFindersEvent event, OriginalArchive.ArchiveSnapshot snap) {
+    private static void installBuiltinServerPacks(AddPackFindersEvent event, ArchiveSnapshot snap) {
         for (var packEntry : snap.builtinPacks().entrySet()) {
             String packName = packEntry.getKey();
             Map<String, Map<String, byte[]>> nsMap = new HashMap<>();

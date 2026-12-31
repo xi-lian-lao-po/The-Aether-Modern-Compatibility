@@ -26,6 +26,13 @@ ordering="NONE"
 side="BOTH"
 
 [[dependencies.${mod_id}]]
+modId="hpslib"
+type="required"
+versionRange="[1.13.0,)"
+ordering="AFTER"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
 modId="curios"
 type="required"
 versionRange="[0.0.1,)"
